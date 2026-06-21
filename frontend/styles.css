@@ -459,6 +459,20 @@ button {
   color: #d84315;
 }
 
+.result-item .fail-status {
+  font-size: 13px;
+  color: #60707f;
+  margin-top: 4px;
+}
+
+.result-item .fail-status .status-current-fail {
+  background: #ffccbc;
+  color: #bf360c;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: bold;
+}
+
 .result-item .success-detail {
   font-size: 13px;
   color: #2e7d32;

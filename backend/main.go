@@ -124,10 +124,11 @@ type BatchOutboundRequest struct {
 }
 
 type BatchOutboundResult struct {
-	OrderID    string `json:"orderId"`
-	Success    bool   `json:"success"`
-	Message    string `json:"message"`
-	FailReason string `json:"failReason,omitempty"`
+	OrderID       string `json:"orderId"`
+	Success       bool   `json:"success"`
+	Message       string `json:"message"`
+	FailReason    string `json:"failReason,omitempty"`
+	CurrentStatus string `json:"currentStatus"`
 }
 
 type BatchOutboundResponse struct {
@@ -438,6 +439,7 @@ func (a *App) batchOutboundLocked(orderIDs []string) BatchOutboundResponse {
 			result.Success = false
 			result.Message = "订单不存在"
 			result.FailReason = "订单不存在"
+			result.CurrentStatus = "不存在"
 			response.Failed++
 			response.Results = append(response.Results, result)
 			continue
@@ -448,6 +450,7 @@ func (a *App) batchOutboundLocked(orderIDs []string) BatchOutboundResponse {
 			result.Success = false
 			result.Message = "已出库"
 			result.FailReason = "订单已出库，不允许重复操作"
+			result.CurrentStatus = statusText(order.Status)
 			response.Failed++
 			response.Results = append(response.Results, result)
 			continue
@@ -457,6 +460,7 @@ func (a *App) batchOutboundLocked(orderIDs []string) BatchOutboundResponse {
 			result.Success = false
 			result.Message = "状态不正确"
 			result.FailReason = fmt.Sprintf("当前状态为 %s，只有待出库订单可以确认出库", statusText(order.Status))
+			result.CurrentStatus = statusText(order.Status)
 			response.Failed++
 			response.Results = append(response.Results, result)
 			continue
@@ -466,6 +470,7 @@ func (a *App) batchOutboundLocked(orderIDs []string) BatchOutboundResponse {
 			result.Success = false
 			result.Message = "出库失败"
 			result.FailReason = err.Error()
+			result.CurrentStatus = statusText(StatusReserved)
 			response.Failed++
 			response.Results = append(response.Results, result)
 			continue
@@ -473,6 +478,7 @@ func (a *App) batchOutboundLocked(orderIDs []string) BatchOutboundResponse {
 
 		result.Success = true
 		result.Message = "出库成功"
+		result.CurrentStatus = statusText(StatusOutbound)
 		response.Success++
 		response.Results = append(response.Results, result)
 	}
