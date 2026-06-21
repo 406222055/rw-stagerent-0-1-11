@@ -2,6 +2,7 @@ const state = {
   inventory: [],
   orders: [],
   dashboard: {},
+  selectedOrders: new Set(),
 };
 
 const statusText = {
@@ -21,8 +22,14 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelector("[name=startDate]").valueAsDate = start;
   document.querySelector("[name=endDate]").valueAsDate = end;
   document.getElementById("refreshBtn").addEventListener("click", loadOverview);
-  document.getElementById("statusFilter").addEventListener("change", renderOrders);
+  document.getElementById("statusFilter").addEventListener("change", () => {
+    state.selectedOrders.clear();
+    renderOrders();
+    updateBatchControls();
+  });
   document.getElementById("orderForm").addEventListener("submit", createOrder);
+  document.getElementById("selectAllOrders").addEventListener("change", toggleSelectAll);
+  document.getElementById("batchOutboundBtn").addEventListener("click", batchOutbound);
   loadOverview();
 });
 
@@ -69,12 +76,17 @@ function renderOrders() {
       return `<li>${equipment ? equipment.name : line.equipmentId} × ${line.quantity}</li>`;
     }).join("");
     const events = order.events.slice(-4).reverse().map(event => `<li>${event.action}：${event.note}</li>`).join("");
+    const isSelected = state.selectedOrders.has(order.id);
+    const canSelect = order.status === "reserved";
     return `
       <article class="order">
         <div class="order-head">
-          <div>
-            <h3>${order.id} · ${order.clientName}</h3>
-            <p>${order.eventName}｜${order.startDate} 至 ${order.endDate}</p>
+          <div class="order-select">
+            ${canSelect ? `<input type="checkbox" data-order-id="${order.id}" ${isSelected ? "checked" : ""} onchange="toggleOrderSelection('${order.id}', this.checked)">` : ""}
+            <div>
+              <h3>${order.id} · ${order.clientName}</h3>
+              <p>${order.eventName}｜${order.startDate} 至 ${order.endDate}</p>
+            </div>
           </div>
           <span class="status">${statusText[order.status] || order.status}</span>
         </div>
@@ -90,6 +102,7 @@ function renderOrders() {
       </article>
     `;
   }).join("") || `<p>没有符合条件的订单。</p>`;
+  updateBatchControls();
 }
 
 function renderActions(order) {
@@ -194,3 +207,139 @@ function toast(message) {
     box.hidden = true;
   }, 2600);
 }
+
+function toggleOrderSelection(orderId, checked) {
+  if (checked) {
+    state.selectedOrders.add(orderId);
+  } else {
+    state.selectedOrders.delete(orderId);
+  }
+  updateBatchControls();
+}
+
+function toggleSelectAll() {
+  const selectAll = document.getElementById("selectAllOrders").checked;
+  const filter = document.getElementById("statusFilter").value;
+  const orders = filter ? state.orders.filter(order => order.status === filter) : state.orders;
+  const reservedOrders = orders.filter(order => order.status === "reserved");
+
+  if (selectAll) {
+    reservedOrders.forEach(order => state.selectedOrders.add(order.id));
+  } else {
+    state.selectedOrders.clear();
+  }
+  renderOrders();
+}
+
+function updateBatchControls() {
+  const filter = document.getElementById("statusFilter").value;
+  const orders = filter ? state.orders.filter(order => order.status === filter) : state.orders;
+  const reservedOrders = orders.filter(order => order.status === "reserved");
+
+  const selectAllEl = document.getElementById("selectAllOrders");
+  const batchBtn = document.getElementById("batchOutboundBtn");
+  const selectedCountEl = document.getElementById("selectedCount");
+
+  const hasReserved = reservedOrders.length > 0;
+  selectAllEl.disabled = !hasReserved;
+  selectAllEl.checked = hasReserved && reservedOrders.every(order => state.selectedOrders.has(order.id));
+  selectAllEl.indeterminate = !selectAllEl.checked && state.selectedOrders.size > 0;
+
+  const selectedCount = state.selectedOrders.size;
+  selectedCountEl.textContent = `（已选 ${selectedCount}）`;
+  batchBtn.disabled = selectedCount === 0;
+}
+
+async function batchOutbound() {
+  const orderIds = Array.from(state.selectedOrders);
+  if (orderIds.length === 0) {
+    toast("请先选择要出库的订单");
+    return;
+  }
+
+  if (!confirm(`确定要批量出库选中的 ${orderIds.length} 个订单吗？`)) {
+    return;
+  }
+
+  const batchBtn = document.getElementById("batchOutboundBtn");
+  batchBtn.disabled = true;
+  batchBtn.textContent = "处理中...";
+
+  try {
+    const result = await request("/api/batch-orders/outbound", {
+      method: "POST",
+      body: JSON.stringify({ orderIds }),
+    });
+    await processBatchResult(result);
+  } catch (error) {
+    toast("批量出库请求失败：" + error.message);
+  } finally {
+    batchBtn.disabled = false;
+    batchBtn.innerHTML = `批量出库 <span id="selectedCount">（已选 ${state.selectedOrders.size}）</span>`;
+  }
+}
+
+async function processBatchResult(result) {
+  showBatchResult(result);
+
+  const successOrderIds = result.results.filter(r => r.success).map(r => r.orderId);
+  state.selectedOrders.clear();
+
+  if (successOrderIds.length > 0) {
+    await loadOverview();
+    toast(`批量出库完成：成功 ${result.success} 个，失败 ${result.failed} 个`);
+  } else {
+    renderOrders();
+    toast(`批量出库全部失败，共 ${result.failed} 个`);
+  }
+
+  if (result.success > 0 && result.failed > 0) {
+    setTimeout(() => {
+      toast(`注意：部分订单出库成功，失败的订单请查看详情后重试`);
+    }, 3000);
+  }
+}
+
+function showBatchResult(result) {
+  const modal = document.getElementById("batchResultModal");
+  const summaryEl = document.getElementById("batchResultSummary");
+  const listEl = document.getElementById("batchResultList");
+
+  summaryEl.innerHTML = `
+    <div class="summary-item total">
+      <span class="count">${result.total}</span>
+      <span class="label">总计</span>
+    </div>
+    <div class="summary-item success">
+      <span class="count">${result.success}</span>
+      <span class="label">成功</span>
+    </div>
+    <div class="summary-item failed">
+      <span class="count">${result.failed}</span>
+      <span class="label">失败</span>
+    </div>
+  `;
+
+  listEl.innerHTML = result.results.map(r => {
+    const order = state.orders.find(o => o.id === r.orderId);
+    const orderDesc = order ? `${order.id} · ${order.clientName} - ${order.eventName}` : r.orderId;
+    return `
+      <div class="result-item ${r.success ? "success" : "failed"}">
+        <div class="order-info">
+          <div class="order-id">${orderDesc}</div>
+          ${r.failReason ? `<div class="fail-reason">失败原因：${r.failReason}</div>` : ""}
+        </div>
+        <span class="status-badge ${r.success ? "success" : "failed"}">${r.message}</span>
+      </div>
+    `;
+  }).join("");
+
+  modal.hidden = false;
+}
+
+function closeBatchResult() {
+  document.getElementById("batchResultModal").hidden = true;
+}
+
+window.toggleOrderSelection = toggleOrderSelection;
+window.closeBatchResult = closeBatchResult;

@@ -41,7 +41,14 @@
 
       <section class="panel orders-panel">
         <div class="section-head">
-          <h2>订单处理</h2>
+          <div class="batch-controls">
+            <h2>订单处理</h2>
+            <label class="select-all">
+              <input type="checkbox" id="selectAllOrders" disabled>
+              <span>全选待出库</span>
+            </label>
+            <button id="batchOutboundBtn" class="secondary" disabled>批量出库 <span id="selectedCount">（已选 0）</span></button>
+          </div>
           <select id="statusFilter">
             <option value="">全部状态</option>
             <option value="reserved">待出库</option>
@@ -55,6 +62,20 @@
       </section>
     </section>
   </main>
+
+  <div id="batchResultModal" class="modal" hidden>
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3>批量出库结果</h3>
+        <button class="close-btn" onclick="closeBatchResult()">&times;</button>
+      </div>
+      <div id="batchResultSummary" class="batch-summary"></div>
+      <div id="batchResultList" class="batch-result-list"></div>
+      <div class="modal-footer">
+        <button class="primary" onclick="closeBatchResult()">确定</button>
+      </div>
+    </div>
+  </div>
 
   <div id="toast" class="toast" hidden></div>
   <script src="./app.js"></script>

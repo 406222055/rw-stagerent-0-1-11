@@ -119,6 +119,24 @@ type CancelRequest struct {
 	Fee    float64 `json:"fee"`
 }
 
+type BatchOutboundRequest struct {
+	OrderIDs []string `json:"orderIds"`
+}
+
+type BatchOutboundResult struct {
+	OrderID    string `json:"orderId"`
+	Success    bool   `json:"success"`
+	Message    string `json:"message"`
+	FailReason string `json:"failReason,omitempty"`
+}
+
+type BatchOutboundResponse struct {
+	Results []BatchOutboundResult `json:"results"`
+	Success int                   `json:"success"`
+	Failed  int                   `json:"failed"`
+	Total   int                   `json:"total"`
+}
+
 type Dashboard struct {
 	ActiveOrders int     `json:"activeOrders"`
 	ToSettle     int     `json:"toSettle"`
@@ -140,6 +158,7 @@ func main() {
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/overview", app.handleOverview)
+	mux.HandleFunc("/api/batch-orders/outbound", app.handleBatchOutbound)
 	mux.HandleFunc("/api/orders", app.handleOrders)
 	mux.HandleFunc("/api/orders/", app.handleOrderAction)
 	mux.Handle("/", http.FileServer(http.Dir(filepath.Join(baseDir, "..", "frontend"))))
@@ -247,6 +266,26 @@ func (a *App) handleOverview(w http.ResponseWriter, r *http.Request) {
 	defer a.mu.Unlock()
 	a.recalculateAllLocked()
 	writeJSON(w, Overview{Inventory: a.data.Inventory, Orders: sortedOrders(a.data.Orders), Dashboard: a.dashboardLocked()})
+}
+
+func (a *App) handleBatchOutbound(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "只支持 POST")
+		return
+	}
+	var req BatchOutboundRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "请求格式不正确")
+		return
+	}
+	if len(req.OrderIDs) == 0 {
+		writeError(w, http.StatusBadRequest, "请选择要出库的订单")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	result := a.batchOutboundLocked(req.OrderIDs)
+	writeJSON(w, result)
 }
 
 func (a *App) handleOrders(w http.ResponseWriter, r *http.Request) {
@@ -363,12 +402,18 @@ func (a *App) createOrderLocked(req CreateOrderRequest) (Order, error) {
 func (a *App) outboundLocked(index int) error {
 	order := &a.data.Orders[index]
 	if order.Status != StatusReserved {
+		if order.Status == StatusOutbound {
+			return errors.New("已出库")
+		}
 		return errors.New("只有待出库订单可以确认出库")
 	}
 	for _, line := range order.Lines {
 		eq := a.findEquipmentLocked(line.EquipmentID)
-		if eq == nil || eq.Available < line.Quantity {
-			return errors.New("库存不足，不能出库")
+		if eq == nil {
+			return fmt.Errorf("设备 %s 不存在", line.EquipmentID)
+		}
+		if eq.Available < line.Quantity {
+			return fmt.Errorf("%s 可用库存不足（需要 %d，可用 %d）", eq.Name, line.Quantity, eq.Available)
 		}
 	}
 	for _, line := range order.Lines {
@@ -377,6 +422,79 @@ func (a *App) outboundLocked(index int) error {
 	}
 	a.updateStatusLocked(order, StatusOutbound, "确认出库", "设备已锁定库存")
 	return a.saveLocked()
+}
+
+func (a *App) batchOutboundLocked(orderIDs []string) BatchOutboundResponse {
+	response := BatchOutboundResponse{
+		Results: make([]BatchOutboundResult, 0, len(orderIDs)),
+		Total:   len(orderIDs),
+	}
+
+	for _, id := range orderIDs {
+		index := a.findOrderIndexLocked(id)
+		result := BatchOutboundResult{OrderID: id}
+
+		if index < 0 {
+			result.Success = false
+			result.Message = "订单不存在"
+			result.FailReason = "订单不存在"
+			response.Failed++
+			response.Results = append(response.Results, result)
+			continue
+		}
+
+		order := &a.data.Orders[index]
+		if order.Status == StatusOutbound {
+			result.Success = false
+			result.Message = "已出库"
+			result.FailReason = "订单已出库，不允许重复操作"
+			response.Failed++
+			response.Results = append(response.Results, result)
+			continue
+		}
+
+		if order.Status != StatusReserved {
+			result.Success = false
+			result.Message = "状态不正确"
+			result.FailReason = fmt.Sprintf("当前状态为 %s，只有待出库订单可以确认出库", statusText(order.Status))
+			response.Failed++
+			response.Results = append(response.Results, result)
+			continue
+		}
+
+		if err := a.outboundLocked(index); err != nil {
+			result.Success = false
+			result.Message = "出库失败"
+			result.FailReason = err.Error()
+			response.Failed++
+			response.Results = append(response.Results, result)
+			continue
+		}
+
+		result.Success = true
+		result.Message = "出库成功"
+		response.Success++
+		response.Results = append(response.Results, result)
+	}
+
+	return response
+}
+
+func statusText(status OrderStatus) string {
+	switch status {
+	case StatusReserved:
+		return "待出库"
+	case StatusOutbound:
+		return "已出库"
+	case StatusReturned:
+		return "待结算"
+	case StatusSettled:
+		return "已结算"
+	case StatusCanceled:
+		return "已取消"
+	default:
+		return string(status)
+	}
 }
 
 func (a *App) returnLocked(index int, req ReturnRequest) error {
