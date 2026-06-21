@@ -280,16 +280,20 @@ async function batchOutbound() {
 }
 
 async function processBatchResult(result) {
-  showBatchResult(result);
-
   const successOrderIds = result.results.filter(r => r.success).map(r => r.orderId);
   state.selectedOrders.clear();
 
   if (successOrderIds.length > 0) {
     await loadOverview();
-    toast(`批量出库完成：成功 ${result.success} 个，失败 ${result.failed} 个`);
   } else {
     renderOrders();
+  }
+
+  showBatchResult(result);
+
+  if (successOrderIds.length > 0) {
+    toast(`批量出库完成：成功 ${result.success} 个，失败 ${result.failed} 个`);
+  } else {
     toast(`批量出库全部失败，共 ${result.failed} 个`);
   }
 
@@ -323,10 +327,12 @@ function showBatchResult(result) {
   listEl.innerHTML = result.results.map(r => {
     const order = state.orders.find(o => o.id === r.orderId);
     const orderDesc = order ? `${order.id} · ${order.clientName} - ${order.eventName}` : r.orderId;
+    const currentStatus = order ? statusText[order.status] : "";
     return `
       <div class="result-item ${r.success ? "success" : "failed"}">
         <div class="order-info">
           <div class="order-id">${orderDesc}</div>
+          ${r.success ? `<div class="success-detail"><span class="status-transition">待出库</span> → <span class="status-new">${currentStatus}</span></div>` : ""}
           ${r.failReason ? `<div class="fail-reason">失败原因：${r.failReason}</div>` : ""}
         </div>
         <span class="status-badge ${r.success ? "success" : "failed"}">${r.message}</span>

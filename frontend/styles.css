@@ -459,6 +459,32 @@ button {
   color: #d84315;
 }
 
+.result-item .success-detail {
+  font-size: 13px;
+  color: #2e7d32;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.result-item .success-detail .status-transition {
+  background: #ffe0b2;
+  color: #e65100;
+  padding: 2px 8px;
+  border-radius: 4px;
+  text-decoration: line-through;
+  opacity: 0.75;
+}
+
+.result-item .success-detail .status-new {
+  background: #a5d6a7;
+  color: #1b5e20;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-weight: bold;
+}
+
 .result-item .status-badge {
   padding: 4px 8px;
   border-radius: 4px;
